@@ -269,6 +269,27 @@ def blocks(cfg: Config, paths: Paths) -> list[tuple]:
           ("p", f"Pair precision {d['pair_precision']:.3f} over {d['pairs']} predicted links; "
                 f"recall {d['dup_recall']:.3f} over {d['true_dup_rows']} injected duplicates.")]  # fmt: skip
 
+    if "scribe" in res:
+        sc = res["scribe"]
+        rows = {
+            k: {"P (weighted)": v["weighted"]["precision"], "R (weighted)": v["weighted"]["recall"],
+                "F1 (weighted)": v["weighted"]["f1"], "P (sample)": v["sample"]["precision"],
+                "R (sample)": v["sample"]["recall"], "ROC-AUC": v.get("roc_auc", np.nan),
+                "PR-AUC": v.get("pr_auc", np.nan)}
+            for k, v in sc["rules"].items()
+        }  # fmt: skip
+        ft = pd.DataFrame(sc["flag_rate_by_type"]).T
+        cw = sc["corpus_wer_on_clean"]
+        B += [("h2", "Second transcript check: ElevenLabs Scribe vs. Whisper"),
+              ("p", f"Stratified sample of {sc['n']} clips ({sc['positives']} with wrong/garbled "
+                    f"transcripts). A clip is flagged when WER vs. its label exceeds "
+                    f"{sc['threshold']}. 'weighted' re-weights strata to the full pool's prevalence. "
+                    f"Mean per-clip WER on uncorrupted clips: Whisper {cw['whisper']:.3f}, "
+                    f"Scribe {cw['scribe']:.3f}; WER correlation {sc['wer_correlation']:.2f}."),
+              ("table", table(pd.DataFrame(rows).T.reset_index(names="rule"))),
+              ("h3", "Flag rate by corruption type"),
+              ("table", table(ft.reset_index(names="corruption")))]  # fmt: skip
+
     zs = res["zero_shot_wer"]
     B += [("h2", "Downstream"),
           ("p", f"Whisper-base corpus WER against the dataset's own labels (label/audio "

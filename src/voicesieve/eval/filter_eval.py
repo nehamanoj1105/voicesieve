@@ -206,3 +206,59 @@ def leave_one_type_out(cfg, paths, df: pd.DataFrame) -> dict:
             "heuristic_recall": float(df.loc[m, "heuristic_drop"].mean()),
         }
     return out
+
+
+BAD_TEXT_TYPES = ("wrong_transcript", "garbled_transcript")
+
+
+def _prf(y: np.ndarray, pred: np.ndarray, w: np.ndarray) -> dict:
+    tp = float((w * (pred & y)).sum())
+    fp = float((w * (pred & ~y)).sum())
+    fn = float((w * (~pred & y)).sum())
+    p = tp / (tp + fp) if tp + fp else 0.0
+    r = tp / (tp + fn) if tp + fn else 0.0
+    return {"precision": p, "recall": r, "f1": 2 * p * r / (p + r) if p + r else 0.0}
+
+
+def scribe_comparison(df: pd.DataFrame, sc: pd.DataFrame, threshold: float) -> dict:
+    """Whisper vs. ElevenLabs Scribe as detectors of bad transcripts, on the Scribe sample.
+
+    ``weighted`` metrics re-weight each stratum to its population size, i.e. what the rule would
+    score on the full dirty pool; ``sample`` metrics are the raw counts on the stratified sample.
+    """
+    from sklearn.metrics import average_precision_score, roc_auc_score
+
+    m = sc.merge(df[["id", "corruption", "wer"]], on="id", how="inner")
+    y = m["corruption"].isin(BAD_TEXT_TYPES).to_numpy()
+    w = m["weight"].to_numpy(dtype=float)
+    whisper, scribe = m["wer"].to_numpy(), m["scribe_wer"].to_numpy()
+    rules = {
+        "whisper_only": whisper > threshold,
+        "scribe_only": scribe > threshold,
+        "both_agree": (whisper > threshold) & (scribe > threshold),
+        "either": (whisper > threshold) | (scribe > threshold),
+    }
+    soft = {"whisper_only": whisper, "scribe_only": scribe,
+            "both_agree": np.minimum(whisper, scribe), "either": np.maximum(whisper, scribe)}  # fmt: skip
+    out: dict = {"n": len(m), "positives": int(y.sum()), "threshold": threshold, "rules": {}}
+    for name, pred in rules.items():
+        row = {"sample": _prf(y, pred, np.ones_like(w)), "weighted": _prf(y, pred, w)}
+        if 0 < y.sum() < len(y):
+            row["roc_auc"] = float(roc_auc_score(y, soft[name], sample_weight=w))
+            row["pr_auc"] = float(average_precision_score(y, soft[name], sample_weight=w))
+        out["rules"][name] = row
+    out["flag_rate_by_type"] = {
+        t: {
+            name: float(pred[(m["corruption"] == t).to_numpy()].mean())
+            for name, pred in rules.items()
+        }
+        | {"n": int((m["corruption"] == t).sum())}
+        for t in sorted(m["corruption"].unique())
+    }
+    clean = (m["corruption"] == "none").to_numpy()
+    out["corpus_wer_on_clean"] = {
+        "whisper": float(np.average(whisper[clean])) if clean.any() else None,
+        "scribe": float(np.average(scribe[clean])) if clean.any() else None,
+    }
+    out["wer_correlation"] = float(np.corrcoef(whisper, scribe)[0, 1]) if len(m) > 2 else None
+    return out

@@ -6,8 +6,13 @@ import logging
 
 from voicesieve.config import Config
 from voicesieve.eval import filter_eval as fe
-from voicesieve.pipeline import Paths
-from voicesieve.shards import atomic_write_json, atomic_write_parquet
+from voicesieve.pipeline import Paths, fingerprint
+from voicesieve.shards import (
+    atomic_write_json,
+    atomic_write_parquet,
+    read_parquet,
+    stage_fingerprint,
+)
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +42,12 @@ def evaluate(cfg: Config) -> dict:
     for name, m in results["systems"].items():
         log.info("[eval] %-24s P=%.3f R=%.3f F1=%.3f clean-false-drop=%.3f",
                  name, m["precision"], m["recall"], m["f1"], m["clean_false_drop_rate"])  # fmt: skip
+    sc_path = paths.stage("scribe") / "result.parquet"
+    if sc_path.exists() and stage_fingerprint(paths.stage("scribe")) == fingerprint(cfg, "scribe"):
+        results["scribe"] = fe.scribe_comparison(df, read_parquet(sc_path), cfg.heuristic.wer_max)
+        for name, r in results["scribe"]["rules"].items():
+            log.info("[eval] scribe %-13s weighted P=%.3f R=%.3f F1=%.3f", name,
+                     r["weighted"]["precision"], r["weighted"]["recall"], r["weighted"]["f1"])  # fmt: skip
     if cfg.eval.finetune.enabled:
         from voicesieve.eval.downstream import run_downstream
 
