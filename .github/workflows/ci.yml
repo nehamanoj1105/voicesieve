@@ -1,0 +1,46 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lint-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install (CPU torch)
+        run: uv sync --frozen --extra cpu
+      - name: Lint
+        run: |
+          uv run --no-sync ruff check src tests
+          uv run --no-sync ruff format --check src tests
+      - name: Unit tests
+        run: uv run --no-sync pytest --cov=voicesieve --cov-report=term
+
+  smoke:
+    needs: lint-test
+    runs-on: ubuntu-latest
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}   # optional; public data works without it
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --frozen --extra cpu
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-${{ hashFiles('configs/ci.yaml') }}
+      - name: End-to-end on 73-clip sample
+        run: uv run --no-sync voicesieve run --config configs/ci.yaml
+      - name: Resume is a no-op
+        run: uv run --no-sync voicesieve run --config configs/ci.yaml --skip-eval 2>&1 | tee resume.log && grep -q "up to date" resume.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-report
+          path: runs/ci/report
