@@ -41,5 +41,9 @@ def evaluate(cfg: Config) -> dict:
         from voicesieve.eval.downstream import run_downstream
 
         results["downstream"] = run_downstream(cfg, paths)
+    if cfg.eval.probe.enabled:
+        from voicesieve.eval.probe import run_probe
+
+        results["probe"] = run_probe(cfg, paths)
     atomic_write_json(results, paths.eval / "results.json")
     return results

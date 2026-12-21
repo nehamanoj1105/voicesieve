@@ -145,7 +145,9 @@ def fig_throughput(metrics: list[dict], out: Path):
     plt.close(fig)
 
 
-def fig_downstream(ds: dict, out: Path):
+def fig_downstream(
+    ds: dict, out: Path, title: str = "Whisper-tiny fine-tune, equal steps (dots = seeds)"
+):
     plt = _style()
     runs = pd.DataFrame(ds["runs"])
     order = [a for a in ["raw", "random_subset", "curated", "oracle"] if a in set(runs["arm"])]
@@ -154,16 +156,19 @@ def fig_downstream(ds: dict, out: Path):
         w = runs.loc[runs["arm"] == arm, "wer"] * 100
         ax.bar(i, w.mean(), width=0.55, color=BLUE if arm == "curated" else GRAY)
         ax.scatter([i] * len(w), w, color=TEXT, s=12, zorder=3)
-        ax.text(i, w.mean(), f"{w.mean():.2f}", ha="center", va="bottom", color=TEXT, fontsize=8)
-    ax.axhline(ds["zero_shot_wer"] * 100, color=TEXT2, lw=1, ls="--")
-    ax.text(len(order) - 0.5, ds["zero_shot_wer"] * 100, "zero-shot", color=TEXT2,
-            fontsize=8, va="bottom", ha="right")  # fmt: skip
+        span = runs["wer"].max() * 100 - runs["wer"].min() * 100
+        ax.text(i, w.max() + 0.03 * max(span, 1.0), f"{w.mean():.2f}", ha="center", va="bottom",
+                color=TEXT, fontsize=8)  # fmt: skip
+    if "zero_shot_wer" in ds:
+        ax.axhline(ds["zero_shot_wer"] * 100, color=TEXT2, lw=1, ls="--")
+        ax.text(len(order) - 0.5, ds["zero_shot_wer"] * 100, "zero-shot", color=TEXT2,
+                fontsize=8, va="bottom", ha="right")  # fmt: skip
     ax.set_xticks(range(len(order)), [a.replace("_", " ") for a in order])
-    lo = min(runs["wer"].min(), ds["zero_shot_wer"]) * 100
+    lo = min(runs["wer"].min(), ds.get("zero_shot_wer", 1.0)) * 100
     ax.set_ylim(lo * 0.9, None)
     ax.set_ylabel("held-out WER (%)  [y-axis truncated]")
     ax.grid(axis="x", visible=False)
-    ax.set_title("Whisper-tiny fine-tune, equal steps (dots = seeds)")
+    ax.set_title(title)
     fig.savefig(out)
     plt.close(fig)
 
@@ -196,7 +201,11 @@ def fig_reasons(rm: pd.DataFrame, out: Path):
 
 def _fmt(v):
     if isinstance(v, float | np.floating):
-        return f"{v:.3f}"
+        if np.isnan(v):
+            return "-"
+        if float(v).is_integer() and abs(v) >= 2:
+            return f"{int(v)}"  # counts that became floats through DataFrame.T
+        return f"{v:.4f}" if abs(v) < 1 else f"{v:.2f}"
     return str(v)
 
 
@@ -273,6 +282,20 @@ def blocks(cfg: Config, paths: Paths) -> list[tuple]:
                     f"{cfg.eval.finetune.batch_size} clips on each arm, evaluated on "
                     f"{ds['heldout_clips']} held-out clips. Zero-shot: {ds['zero_shot_wer']:.4f}."),
               ("img", "figures/downstream.png", "downstream"),
+              ("table", table(sm.reset_index(names="arm")))]  # fmt: skip
+
+    if "probe" in res:
+        pr = res["probe"]
+        fig_downstream(
+            pr, figs / "probe.png", "CTC probe on frozen Whisper-base encoder (dots = seeds)"
+        )
+        sm = pd.DataFrame(pr["summary"]).T
+        B += [("h3", "CTC probe trained from scratch on each arm"),
+              ("p", f"Frozen Whisper-base encoder states -> 2-layer head -> character CTC, "
+                    f"{cfg.eval.probe.steps} steps x {cfg.eval.probe.batch_size} clips per arm, "
+                    f"{len(cfg.eval.probe.seeds)} seeds, greedy decoding, {pr['heldout_clips']} "
+                    f"held-out clips. Unlike a full fine-tune, the head can only learn from the labels."),
+              ("img", "figures/probe.png", "probe"),
               ("table", table(sm.reset_index(names="arm")))]  # fmt: skip
 
     B += [

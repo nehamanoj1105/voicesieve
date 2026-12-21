@@ -28,3 +28,13 @@ def test_wer_stats():
     assert s["wer"] == 0.5 and s["del_rate"] == 0.5
     assert wer_stats("a b", "")["wer"] == 1.0
     assert wer_stats("", "")["wer"] == 0.0
+
+
+def test_probe_ctc_text_roundtrip():
+    from voicesieve.eval.probe import CHAR2ID, VOCAB, decode_ids, encode_text
+
+    ids = encode_text("HELLO, World's  end!")
+    assert "".join(VOCAB[i] for i in ids) == "hello world's end"
+    # CTC collapse: repeats merge unless separated by blank
+    h, e, ll, o = (CHAR2ID[c] for c in "helo")
+    assert decode_ids([h, h, 0, e, ll, 0, ll, ll, o, 0]) == "hello"

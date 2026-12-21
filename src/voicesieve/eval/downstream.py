@@ -86,9 +86,7 @@ def evaluate_wer(model, proc, data, device, batch_size: int = 32) -> float:
     order = sorted(range(len(data)), key=lambda i: len(data[i][0]))
     for k in range(0, len(order), batch_size):
         chunk = [data[i] for i in order[k : k + batch_size]]
-        feats = proc.feature_extractor(
-            [_f32(w) for w, _ in chunk], sampling_rate=SR, return_tensors="pt"
-        ).input_features.to(device, next(model.parameters()).dtype)
+        feats = _features(proc, [w for w, _ in chunk], device).to(next(model.parameters()).dtype)
         with torch.inference_mode():
             ids = model.generate(feats, language="en", task="transcribe", max_new_tokens=160)
         hyps += proc.batch_decode(ids, skip_special_tokens=True)
@@ -96,6 +94,15 @@ def evaluate_wer(model, proc, data, device, batch_size: int = 32) -> float:
     norm = proc.tokenizer.normalize
     pairs = [(norm(r), norm(h)) for r, h in zip(refs, hyps, strict=True) if norm(r).strip()]
     return float(jiwer.wer([r for r, _ in pairs], [h for _, h in pairs]))
+
+
+def _features(proc, wavs: list[np.ndarray], device: str):
+    """Log-mel features; computed on the GPU when available (~4x faster than numpy)."""
+    kw = {"device": device} if device == "cuda" else {}
+    out = proc.feature_extractor(
+        [_f32(w) for w in wavs], sampling_rate=SR, return_tensors="pt", **kw
+    )
+    return out.input_features.to(device)
 
 
 def _f32(w: np.ndarray) -> np.ndarray:
@@ -134,9 +141,7 @@ def finetune(cfg: Config, train: list, heldout: list, seed: int) -> dict:
         if len(order) < fcfg.batch_size:
             order += rng.permutation(len(train)).tolist()
         batch = [train[order.pop()] for _ in range(fcfg.batch_size)]
-        feats = proc.feature_extractor(
-            [_f32(w) for w, _ in batch], sampling_rate=SR, return_tensors="pt"
-        ).input_features.to(device)
+        feats = _features(proc, [w for w, _ in batch], device)
         lab = proc.tokenizer([t.lower() for _, t in batch], padding=True, return_tensors="pt")
         labels = lab.input_ids.masked_fill(lab.attention_mask == 0, -100)
         if (labels[:, 0] == start_id).all():
@@ -149,11 +154,13 @@ def finetune(cfg: Config, train: list, heldout: list, seed: int) -> dict:
         opt.step()
         sched.step()
         opt.zero_grad(set_to_none=True)
-        losses.append(float(loss))
+        losses.append(loss.detach().item())
         if (step + 1) % 50 == 0:
             log.info("  step %d/%d loss %.3f", step + 1, fcfg.steps, np.mean(losses[-50:]))
     train_s = time.perf_counter() - t0
+    t1 = time.perf_counter()
     wer = evaluate_wer(model, proc, heldout, device)
+    log.info("  trained %.0fs, evaluated %.0fs", train_s, time.perf_counter() - t1)
     return {"wer": wer, "train_s": train_s, "final_loss": float(np.mean(losses[-50:])),
             "train_clips": len(train), "epochs": fcfg.steps * fcfg.batch_size / len(train)}  # fmt: skip
 
@@ -176,9 +183,11 @@ def run_downstream(cfg: Config, paths) -> dict:
             + (paths.stage("export") / "_stage.json").read_text()
         ).encode()
     ).hexdigest()[:12]
-    log.info("[downstream] loading audio")
+    t0 = time.perf_counter()
     table = _audio_table(paths)
     heldout = _heldout(cfg, paths)
+    log.info("[downstream] loaded %d train-pool / %d held-out clips in %.0fs",
+             len(table), len(heldout), time.perf_counter() - t0)  # fmt: skip
     results: dict = {"heldout_clips": len(heldout), "runs": []}
     zs_path = out_dir / f"zero_shot-{fp}.json"
     if zs_path.exists():

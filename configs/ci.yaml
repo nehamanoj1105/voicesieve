@@ -28,3 +28,8 @@ eval:
     warmup_steps: 1
     seeds: [0]
     eval_max_clips: 4
+  probe:
+    model: openai/whisper-tiny
+    steps: 5
+    hidden: 32
+    seeds: [0]
