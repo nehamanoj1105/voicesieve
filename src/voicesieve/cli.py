@@ -35,7 +35,7 @@ def _setup(config: Path, overrides: list[str] | None):
         format="%(asctime)s %(levelname)s %(name)s | %(message)s",
         datefmt="%H:%M:%S",
     )
-    for noisy in ("httpx", "urllib3", "filelock", "huggingface_hub", "datasets"):
+    for noisy in ("httpx", "urllib3", "filelock", "huggingface_hub", "faiss"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return load_config(config, overrides)
 

@@ -86,6 +86,9 @@ class QualityConfig(_Section):
     dnsmos_url: str = (
         "https://github.com/microsoft/DNS-Challenge/raw/master/DNSMOS/DNSMOS/sig_bak_ovr.onnx"
     )
+    # Reference DNSMOS slides a 9.01 s window with a 1 s hop (~7 windows for a 15 s clip at
+    # ~0.5 s CPU each). Non-overlapping windows give the same clip mean far cheaper.
+    dnsmos_hop_s: float = 9.01
     frame_ms: float = 25.0
 
 
