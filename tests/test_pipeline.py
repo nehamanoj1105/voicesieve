@@ -54,7 +54,7 @@ def test_fingerprints_chain_downstream(cfg):
     cfg2.transcript.model = "openai/whisper-tiny"
     b = {s.name: P.fingerprint(cfg2, s.name) for s in P.STAGES}
     changed = {k for k in a if a[k] != b[k]}
-    assert changed == {"transcript", "dedup", "classify", "export"}
+    assert changed == {"transcript", "dedup", "classify", "export", "scribe"}
 
 
 def test_ensure_stage_dir(tmp_path):
@@ -79,3 +79,12 @@ def test_config_overrides(tmp_path):
     p.write_text("seed: 3\nexecution:\n  num_workers: 2\n")
     cfg = load_config(p, ["execution.num_workers=7", "classify.model=mlp"])
     assert cfg.seed == 3 and cfg.execution.num_workers == 7 and cfg.classify.model == "mlp"
+
+
+def test_operational_knobs_do_not_invalidate_scribe(cfg):
+    a = P.fingerprint(cfg, "scribe")
+    cfg2 = cfg.model_copy(deep=True)
+    cfg2.scribe.enabled, cfg2.scribe.max_cost_usd, cfg2.scribe.concurrency = True, 5.0, 8
+    assert P.fingerprint(cfg2, "scribe") == a
+    cfg2.scribe.model_id = "scribe_v2"
+    assert P.fingerprint(cfg2, "scribe") != a

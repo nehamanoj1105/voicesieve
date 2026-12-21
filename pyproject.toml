@@ -35,6 +35,8 @@ dependencies = [
 cpu = ["torch>=2.7", "torchaudio>=2.7"]
 cu128 = ["torch>=2.7", "torchaudio>=2.7"]
 ray = ["ray[default]>=2.30"]
+# optional second transcript check (ElevenLabs Scribe); only used when scribe.enabled + key set
+elevenlabs = ["elevenlabs>=2.85,<3"]
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6"]

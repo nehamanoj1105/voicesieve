@@ -10,7 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -118,6 +118,27 @@ class DedupConfig(_Section):
     env_min_text_jaccard: float = 0.1
 
 
+class ScribeConfig(_Section):
+    """Optional ElevenLabs Scribe transcript check (needs ELEVENLABS_API_KEY; costs money)."""
+
+    # operational knobs that cannot change the stage's output stay out of its fingerprint
+    NOT_FINGERPRINTED: ClassVar[set[str]] = {
+        "enabled", "max_cost_usd", "price_per_hour_usd", "concurrency", "max_attempts", "timeout_s",
+    }  # fmt: skip
+
+    enabled: bool = False
+    model_id: str = "scribe_v3"
+    language_code: str = "en"
+    sample_size: int | None = 500  # stratified across corruption types; null = every clip
+    none_share: float = 0.3  # share of the sample drawn from uncorrupted clips
+    max_cost_usd: float = 0.50  # refuse to start above this estimate (raise to approve)
+    price_per_hour_usd: float = 0.20  # elevenlabs.io/pricing/api, checked 2026-12-21
+    concurrency: int = 4  # below the lowest plan's batch concurrency limit
+    max_attempts: int = 6
+    timeout_s: float = 120.0
+    cache_dir: Path = Path("data/cache/elevenlabs")
+
+
 class HeuristicConfig(_Section):
     """A-priori thresholds (NOT tuned on labels) for the heuristic baseline filter."""
 
@@ -177,6 +198,7 @@ class Config(_Section):
     transcript: TranscriptConfig = Field(default_factory=TranscriptConfig)
     fingerprint: FingerprintConfig = Field(default_factory=FingerprintConfig)
     dedup: DedupConfig = Field(default_factory=DedupConfig)
+    scribe: ScribeConfig = Field(default_factory=ScribeConfig)
     heuristic: HeuristicConfig = Field(default_factory=HeuristicConfig)
     classify: ClassifyConfig = Field(default_factory=ClassifyConfig)
     eval: EvalConfig = Field(default_factory=EvalConfig)
@@ -194,7 +216,7 @@ class Config(_Section):
 
 def _jsonable(obj):
     if isinstance(obj, BaseModel):
-        return obj.model_dump(mode="json")
+        return obj.model_dump(mode="json", exclude=getattr(obj, "NOT_FINGERPRINTED", set()))
     return obj
 
 

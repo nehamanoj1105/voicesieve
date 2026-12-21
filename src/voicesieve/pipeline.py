@@ -43,6 +43,7 @@ class StageSpec:
     kind: str = "shard"  # shard | global
     gpu: bool = False
     version: int = 1
+    optional: bool = False  # runs only when cfg.<name>.enabled
 
 
 STAGES: list[StageSpec] = [
@@ -70,6 +71,10 @@ STAGES: list[StageSpec] = [
         "global",
     ),
     StageSpec("export", "voicesieve.stages.export", (), ("classify",), "global"),
+    # evaluation-side check, outside the curation DAG: nothing downstream depends on it
+    StageSpec(
+        "scribe", "voicesieve.stages.scribe", ("scribe",), ("transcript",), "global", optional=True
+    ),
 ]
 STAGE_BY_NAME = {s.name: s for s in STAGES}
 
@@ -221,6 +226,8 @@ def run_global_stage(cfg: Config, spec: StageSpec) -> dict:
     t0 = time.perf_counter()
     info = mod.run(cfg, paths) or {}
     wall = time.perf_counter() - t0
+    if info.get("skipped"):  # e.g. missing API key: leave no _DONE so a later run retries
+        return {"stage": spec.name, "skipped": True}
     clips = int(info.get("clips", 0))
     metrics = {
         "stage": spec.name,
@@ -251,6 +258,9 @@ def run_pipeline(cfg: Config, stages: list[str] | None = None) -> list[dict]:
     try:
         for spec in STAGES:
             if spec.name not in selected:
+                continue
+            if spec.optional and not getattr(cfg, spec.name).enabled:
+                log.info("[%s] disabled (set %s.enabled=true)", spec.name, spec.name)
                 continue
             runner = run_shard_stage if spec.kind == "shard" else run_global_stage
             results.append(runner(cfg, spec))

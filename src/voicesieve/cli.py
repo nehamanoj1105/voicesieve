@@ -68,6 +68,19 @@ def run(
         build_report(cfg)
 
 
+@app.command("scribe-estimate")
+def scribe_estimate(config: ConfigOpt = Path("configs/default.yaml"), set_: SetOpt = None):
+    """Show clips, audio minutes and cost of the ElevenLabs Scribe check. No API calls."""
+    import json
+
+    from voicesieve.pipeline import Paths
+    from voicesieve.stages.scribe import plan
+
+    cfg = _setup(config, set_)
+    _, est = plan(cfg, Paths(cfg))
+    typer.echo(json.dumps(est, indent=2))
+
+
 @app.command()
 def evaluate(config: ConfigOpt = Path("configs/default.yaml"), set_: SetOpt = None):
     """Score the filter against ground truth and run the downstream experiment."""

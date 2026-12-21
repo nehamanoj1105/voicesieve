@@ -11,8 +11,8 @@ RUN     := $(UV) run --no-sync
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
 
-install: ## uv sync (torch extra auto-detected; add ray)
-	$(UV) sync --extra $(TORCH) --extra ray
+install: ## uv sync (torch extra auto-detected; adds ray + elevenlabs sdk)
+	$(UV) sync --extra $(TORCH) --extra ray --extra elevenlabs
 
 lint: ## ruff lint + format check
 	$(RUN) ruff check src tests
