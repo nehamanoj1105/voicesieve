@@ -32,8 +32,10 @@ dependencies = [
 
 [project.optional-dependencies]
 # Exactly one of cpu / cu128 must be selected (see Makefile `install`).
-cpu = ["torch>=2.7", "torchaudio>=2.7"]
-cu128 = ["torch>=2.7", "torchaudio>=2.7"]
+# pinned to the line the reported results were produced with (silero-vad's jit model needs
+# torch.jit.load, which newer torch removed)
+cpu = ["torch>=2.7,<2.12", "torchaudio>=2.7,<2.12"]
+cu128 = ["torch>=2.7,<2.12", "torchaudio>=2.7,<2.12"]
 ray = ["ray[default]>=2.30"]
 # optional second transcript check (ElevenLabs Scribe); only used when scribe.enabled + key set
 elevenlabs = ["elevenlabs>=2.85,<3"]
