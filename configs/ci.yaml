@@ -1,0 +1,30 @@
+# Tiny end-to-end smoke run (73 clips, CPU only, a few minutes). Used by CI.
+seed: 7
+paths:
+  data_dir: data
+  run_dir: runs/ci
+  models_dir: data/models
+data:
+  source: librispeech_dummy
+  splits: [clean/validation]
+  heldout_speaker_frac: 0.25
+execution:
+  executor: process
+  num_workers: 2
+  shard_size: 16
+  device: cpu
+transcript:
+  model: openai/whisper-tiny
+  batch_size: 8
+  fp16: false
+classify:
+  folds: 3
+eval:
+  finetune:
+    enabled: true
+    model: openai/whisper-tiny
+    steps: 3
+    batch_size: 2
+    warmup_steps: 1
+    seeds: [0]
+    eval_max_clips: 4

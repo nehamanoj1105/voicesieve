@@ -1,0 +1,75 @@
+# Full run: LibriSpeech dev-clean + dev-other (~10.5 h), ~1 h on a laptop with a GPU.
+seed: 1337
+
+paths:
+  data_dir: data            # downloads + prepared (dirty) datasets, shared across runs
+  run_dir: runs/default     # stage outputs, metrics, eval, report
+  models_dir: data/models
+
+data:
+  source: librispeech
+  splits: [clean/validation, other/validation]
+  heldout_speaker_frac: 0.2
+
+corrupt:
+  target_fraction: 0.30
+  weights:
+    noise: 0.17
+    clipping: 0.12
+    long_silence: 0.10
+    truncation: 0.12
+    wrong_transcript: 0.10
+    garbled_transcript: 0.10
+    dup_exact: 0.07
+    dup_reencode: 0.07
+    dup_pitch: 0.07
+    dup_speed: 0.08
+  snr_db: [-5, 5]
+  format_variety_frac: 0.10
+
+execution:
+  executor: auto            # ray if installed, else process pool; GPU stage runs single-worker
+  num_workers: 12
+  shard_size: 256
+  device: auto
+
+segment:
+  vad_threshold: 0.5
+  min_speech_ratio: 0.3
+  max_edge_silence_s: 1.0
+
+quality:
+  dnsmos: true
+
+transcript:
+  model: openai/whisper-base
+  batch_size: 24
+  fp16: true
+
+dedup:
+  emb_cos_high: 0.985
+  emb_cos_low: 0.90
+  text_jaccard: 0.7
+
+heuristic:                  # a-priori thresholds, NOT tuned on the labels
+  snr_db_min: 12
+  clipping_ratio_max: 0.002
+  wer_max: 0.4
+  dnsmos_ovr_min: 2.6
+  min_speech_ratio: 0.3
+
+classify:
+  model: logreg
+  folds: 5
+  threshold: 0.5
+  decision: learned
+
+eval:
+  finetune:
+    enabled: true
+    model: openai/whisper-tiny
+    arms: [raw, random_subset, curated, oracle]
+    steps: 300
+    batch_size: 16
+    lr: 1.0e-5
+    seeds: [0, 1]

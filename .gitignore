@@ -1,0 +1,19 @@
+# secrets
+.env
+*.env
+!.env.example
+# environments / caches
+/.venv
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+# data & run artifacts (large, reproducible from config)
+/data
+/data/
+/runs
+/runs/
+/models/
+*.onnx
