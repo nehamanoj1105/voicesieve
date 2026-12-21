@@ -1,4 +1,4 @@
-# audio-curation-pipeline (`voicesieve`)
+# voicesieve
 
 A reproducible, resumable, *measurable* data-curation pipeline for speech audio: the kind of
 system that prepares TTS/ASR training data. It filters, repairs, deduplicates and scores clips,
@@ -196,6 +196,7 @@ one output shard atomically. Stages 5–7 are **global** because they need a cro
 ## Quick start
 
 ```bash
+git clone https://github.com/nehamanoj1105/voicesieve.git && cd voicesieve
 make install            # uv sync; picks CUDA 12.8 torch if nvidia-smi exists, else CPU; adds Ray
 make test               # unit tests: synthetic audio, no network
 make smoke              # end-to-end on a 73-clip sample (what CI runs), a few minutes on CPU

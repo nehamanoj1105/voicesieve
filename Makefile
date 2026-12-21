@@ -1,4 +1,4 @@
-# audio-curation-pipeline / voicesieve
+# voicesieve
 UV      ?= uv
 CONFIG  ?= configs/default.yaml
 # CUDA 12.8 wheels if an NVIDIA GPU is visible, CPU wheels otherwise
