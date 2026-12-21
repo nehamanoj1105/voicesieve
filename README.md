@@ -110,7 +110,57 @@ only if the ASR hypotheses share *some* content (Jaccard ≥ 0.1; unrelated clip
 at this dataset's labels. A production setting would tune them on a separate audited sample.*
 Of the 5 "false" links, some pair clips with identical ASR text and near-identical embeddings. These are possibly repeated recordings already in LibriSpeech (not verified by listening).
 
-### 4. Throughput and where the time goes
+### 4. A second opinion on transcripts: ElevenLabs Scribe (optional stage)
+
+The optional `scribe` stage sends clips to ElevenLabs Scribe (`scribe_v3`, `POST /v1/speech-to-text`)
+and flags a clip when *Scribe's* transcript disagrees with the provided label (WER > 0.4, the
+same a-priori threshold as the Whisper check). Run on a **500-clip stratified sample** (150
+clean + 35 of each corruption type; 55 audio minutes, **$0.18**). Metrics are re-weighted to
+the full pool's prevalence. The task is detecting **wrong or garbled transcripts** (70 of the 500).
+
+| rule | precision | recall | F1 | PR-AUC (threshold-free) |
+|---|---:|---:|---:|---:|
+| Whisper-base only | 0.31 | **0.86** | 0.45 | 0.58 |
+| Scribe only | 0.52 | 0.77 | 0.62 | 0.77 |
+| both must agree | **0.53** | 0.77 | **0.63** | **0.79** |
+| either one | 0.30 | 0.86 | 0.45 | 0.58 |
+
+| flagged as bad transcript | clean | noise | pitch-shift dup | garbled | wrong |
+|---|---:|---:|---:|---:|---:|
+| Whisper-base | 6% | 57% | 40% | 71% | 100% |
+| Scribe | **0%** | 26% | 0% | 54% | 100% |
+
+What this says, honestly:
+* **Scribe is the more accurate transcriber** here (mean WER on clean clips 1.6% vs. 10.5% for
+  Whisper-base), so it raises far fewer *false* transcript alarms on clean, noisy and
+  pitch-shifted audio. Precision rises from 0.31 to 0.52 and PR-AUC from 0.58 to 0.77.
+* **It does not raise recall.** At the shared threshold, Whisper "catches" more garbled labels
+  (71% vs. 54%) partly because *its own* recognition errors push WER over 0.4. That is not
+  a skill. A lower threshold for the more accurate model would recover recall, but I did not
+  tune it on these labels.
+* **"Either" adds nothing over Whisper**, because Scribe's flags are nearly a subset of Whisper's.
+  **"Both agree" ≈ Scribe alone.** The value of the second opinion is precision, and in this
+  pipeline the learned filter already gets most of that from the other features.
+* Caveats: the baseline is the small Whisper-*base* used for throughput, and a larger Whisper
+  would narrow the gap. 70 positives means wide confidence intervals. Synthetic garbling is
+  not real label noise.
+
+Safety rails: the stage is off by default (`scribe.enabled`) and skipped cleanly without
+`ELEVENLABS_API_KEY` (read from `.env` only). `voicesieve scribe-estimate` prints clips, audio
+minutes and dollars without calling the API, and the run refuses to start above
+`scribe.max_cost_usd`. Every response is cached on disk (the re-run cost $0.00), 429/5xx
+responses are retried with backoff honouring `Retry-After`, and the key is redacted from errors.
+Tests mock the API, and a scan confirms the key is absent from code, logs, outputs, the cache
+and git history.
+
+```bash
+cp .env.example .env    # add ELEVENLABS_API_KEY
+uv run --no-sync voicesieve scribe-estimate -c configs/default.yaml            # no API calls
+uv run --no-sync voicesieve run -c configs/default.yaml --stages scribe --set scribe.enabled=true
+uv run --no-sync voicesieve evaluate -c configs/default.yaml && uv run --no-sync voicesieve report -c configs/default.yaml
+```
+
+### 5. Throughput and where the time goes
 
 | stage | executor | clips/s | × realtime | wall |
 |---|---|---:|---:|---:|
@@ -136,7 +186,7 @@ min of DNSMOS/Whisper).
 
 ![Throughput](docs/figures/throughput.png)
 
-### 5. What curation did to the data (data card excerpt)
+### 6. What curation did to the data (data card excerpt)
 
 | | clips | hours |
 |---|---:|---:|
@@ -275,9 +325,10 @@ src/voicesieve/
   shards.py         atomic Parquet shard I/O, stage dirs
   executor.py       ray / process / serial map over shard paths
   data/             prepare.py (download, speaker split, plan), corrupt.py (pure operators)
-  stages/           ingest, segment, quality, transcript, fingerprint, dedup, classify, export
+  stages/           ingest, segment, quality, transcript, fingerprint, dedup, classify, export,
+                    scribe (optional ElevenLabs check)
   eval/             filter_eval, downstream (fine-tune), probe (CTC), report
-tests/              one module per stage + pipeline resume/invalidation tests (50 tests, ~6 s)
+tests/              one module per stage + pipeline resume/invalidation tests (60 tests, ~7 s)
 docs/               REPORT.md, DATA_CARD.md and figures from the full run
 ```
 

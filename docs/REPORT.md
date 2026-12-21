@@ -63,6 +63,33 @@ Out-of-fold scores, 5 speaker-grouped folds: every prediction comes from a model
 
 Pair precision 0.988 over 401 predicted links; recall 0.947 over 418 injected duplicates.
 
+## Second transcript check: ElevenLabs Scribe vs. Whisper
+
+Stratified sample of 500 clips (70 with wrong/garbled transcripts). A clip is flagged when WER vs. its label exceeds 0.4. 'weighted' re-weights strata to the full pool's prevalence. Mean per-clip WER on uncorrupted clips: Whisper 0.105, Scribe 0.016; WER correlation 0.97.
+
+| rule | P (weighted) | R (weighted) | F1 (weighted) | P (sample) | R (sample) | ROC-AUC | PR-AUC |
+|---|---|---|---|---|---|---|---|
+| whisper_only | 0.3066 | 0.8571 | 0.4516 | 0.4255 | 0.8571 | 0.9442 | 0.5813 |
+| scribe_only | 0.5223 | 0.7714 | 0.6229 | 0.5870 | 0.7714 | 0.9791 | 0.7701 |
+| both_agree | 0.5284 | 0.7714 | 0.6272 | 0.5934 | 0.7714 | 0.9801 | 0.7902 |
+| either | 0.3047 | 0.8571 | 0.4496 | 0.4225 | 0.8571 | 0.9432 | 0.5752 |
+
+### Flag rate by corruption type
+
+| corruption | whisper_only | scribe_only | both_agree | either | n |
+|---|---|---|---|---|---|
+| clipping | 0.1429 | 0.0571 | 0.0571 | 0.1429 | 35 |
+| dup_exact | 0.0286 | 0.0286 | 0.0286 | 0.0286 | 35 |
+| dup_pitch | 0.4000 | 0.0000 | 0.0000 | 0.4000 | 35 |
+| dup_reencode | 0.0000 | 0.0000 | 0.0000 | 0.0000 | 35 |
+| dup_speed | 0.0857 | 0.0000 | 0.0000 | 0.0857 | 35 |
+| garbled_transcript | 0.7143 | 0.5429 | 0.5429 | 0.7143 | 35 |
+| long_silence | 0.0857 | 0.0000 | 0.0000 | 0.0857 | 35 |
+| noise | 0.5714 | 0.2571 | 0.2571 | 0.5714 | 35 |
+| none | 0.0600 | 0.0000 | 0.0000 | 0.0600 | 150 |
+| truncation | 0.7429 | 0.7429 | 0.7143 | 0.7714 | 35 |
+| wrong_transcript | 1.00 | 1.00 | 1.00 | 1.00 | 35 |
+
 ## Downstream
 
 Whisper-base corpus WER against the dataset's own labels (label/audio consistency): raw 0.178 -> curated 0.081 (ground-truth clean subset: 0.085).
@@ -138,3 +165,4 @@ Frozen Whisper-base encoder states -> 2-layer head -> character CTC, 1500 steps 
 | dedup | driver | 1 | 4790 | 2.14 | 2235.06 | 15447.64 | - |
 | classify | driver | 1 | 4790 | 11.35 | 421.93 | 2916.14 | - |
 | export | driver | 1 | 4790 | 0.2008 | 23855.99 | 164881.04 | - |
+| scribe | driver | 1 | 500 | 9.93 | 50.34 | 334.23 | - |
