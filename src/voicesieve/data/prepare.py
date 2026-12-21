@@ -40,24 +40,31 @@ REPOS = {
 # ------------------------------------------------------------------------------- download
 
 
-def download(cfg: Config) -> pd.DataFrame:
-    from huggingface_hub import HfApi, hf_hub_download
+def _fetch(repo: str, split: str) -> list[Path]:
+    """Parquet files for one split; uses the local HF cache if the network is unavailable."""
+    from huggingface_hub import snapshot_download
 
+    kw = {"repo_type": "dataset", "allow_patterns": [f"{split}/*.parquet", f"{split}-*.parquet"]}
+    try:
+        root = snapshot_download(repo, **kw)
+    except Exception as e:  # offline / rate-limited: fall back to cache
+        log.warning("HF hub unreachable (%s); using local cache", type(e).__name__)
+        root = snapshot_download(repo, local_files_only=True, **kw)
+    files = sorted(Path(root).glob(f"{split}/*.parquet")) + sorted(
+        Path(root).glob(f"{split}-*.parquet")
+    )
+    if not files:
+        raise FileNotFoundError(f"no parquet files for split {split!r} in {repo}")
+    return files
+
+
+def download(cfg: Config) -> pd.DataFrame:
     repo = REPOS[cfg.data.source]
-    files = HfApi().list_repo_files(repo, repo_type="dataset")
     frames = []
     for split in cfg.data.splits:
         subset = split.split("/")[0]
-        wanted = [
-            f
-            for f in files
-            if f.endswith(".parquet") and (f.startswith(split + "/") or f.startswith(split + "-"))
-        ]
-        if not wanted:
-            raise FileNotFoundError(f"no parquet files for split {split!r} in {repo}")
-        for f in sorted(wanted):
-            local = hf_hub_download(repo, f, repo_type="dataset")
-            df = read_parquet(Path(local))
+        for local in _fetch(repo, split):
+            df = read_parquet(local)
             frames.append(
                 pd.DataFrame(
                     {
@@ -69,7 +76,7 @@ def download(cfg: Config) -> pd.DataFrame:
                     }
                 )
             )
-            log.info("loaded %s (%d clips)", f, len(df))
+            log.info("loaded %s (%d clips)", local.name, len(df))
     out = pd.concat(frames, ignore_index=True).drop_duplicates("orig_id")
     return out.sort_values("orig_id").reset_index(drop=True)
 
@@ -102,13 +109,26 @@ def plan_counts(n_pool: int, target: float, weights: dict[str, float]) -> dict[s
     return counts
 
 
+def split_heldout(df: pd.DataFrame, frac: float, seed: int, min_speakers: int = 5) -> np.ndarray:
+    """Boolean held-out mask. Speaker-disjoint when there are enough speakers; tiny samples
+    (e.g. the 1-speaker CI set) fall back to a clip-level split, with a warning."""
+    if df["speaker_id"].nunique() >= min_speakers:
+        return df["speaker_id"].isin(split_speakers(df, frac, seed)).to_numpy()
+    log.warning("only %d speaker(s): held-out split is clip-level, NOT speaker-disjoint",
+                df["speaker_id"].nunique())  # fmt: skip
+    rng = np.random.default_rng(seed)
+    mask = np.zeros(len(df), dtype=bool)
+    mask[rng.choice(len(df), size=round(len(df) * frac), replace=False)] = True
+    return mask
+
+
 def split_speakers(df: pd.DataFrame, frac: float, seed: int) -> set[int]:
     """Held-out speakers, chosen per subset (clean/other) so both conditions are represented."""
     rng = np.random.default_rng(seed)
     held: set[int] = set()
     for _, g in df.groupby("subset"):
         spk = np.array(sorted(g["speaker_id"].unique()))
-        k = int(round(len(spk) * frac))
+        k = round(len(spk) * frac)
         if 0 < k < len(spk):
             held |= set(rng.choice(spk, size=k, replace=False).tolist())
     return held
@@ -246,9 +266,12 @@ def _store(x: np.ndarray, fmt: str, params: dict) -> tuple[bytes, str]:
         try:
             return (
                 A.encode(
-                    y, 22050, "MP3", subtype="MPEG_LAYER_III",
+                    y,
+                    22050,
+                    "MP3",
+                    subtype="MPEG_LAYER_III",
                     compression_level=params.get("compression", 0.8),
-                ),  # fmt: skip
+                ),
                 "mp3_22k",
             )
         except Exception:  # libsndfile without MP3 support
@@ -281,9 +304,10 @@ def prepare(cfg: Config) -> Path:
     if cfg.data.max_clips and len(raw) > cfg.data.max_clips:
         raw = raw.sample(cfg.data.max_clips, random_state=cfg.seed).sort_values("orig_id")
         raw = raw.reset_index(drop=True)
-    held_spk = split_speakers(raw, cfg.data.heldout_speaker_frac, cfg.seed)
-    heldout = raw[raw["speaker_id"].isin(held_spk)].reset_index(drop=True)
-    pool = raw[~raw["speaker_id"].isin(held_spk)].reset_index(drop=True)
+    held_mask = split_heldout(raw, cfg.data.heldout_speaker_frac, cfg.seed)
+    heldout = raw[held_mask].reset_index(drop=True)
+    pool = raw[~held_mask].reset_index(drop=True)
+    held_spk = set(heldout["speaker_id"]) - set(pool["speaker_id"])
     log.info("[prepare] pool %d clips / heldout %d clips (%d speakers)",
              len(pool), len(heldout), len(held_spk))  # fmt: skip
 
@@ -326,7 +350,9 @@ def prepare(cfg: Config) -> Path:
     # Shuffle so duplicates are scattered across shards (global dedup is required).
     recs = recs.sample(frac=1.0, random_state=cfg.seed).reset_index(drop=True)
     for k in range(0, len(recs), hs):
-        atomic_write_parquet(recs.iloc[k : k + hs], out / "shards" / f"{shard_name(k // hs)}.parquet")
+        atomic_write_parquet(
+            recs.iloc[k : k + hs], out / "shards" / f"{shard_name(k // hs)}.parquet"
+        )
     atomic_write_parquet(labels.sort_values("id"), out / "labels.parquet")
 
     stats = {

@@ -80,3 +80,15 @@ def test_make_plan_and_speaker_split(cfg):
     assert (plan[plan["orig_id"].isin(srcs)]["corruption"] == "none").all()
     assert plan["id"].is_unique
     assert opaque_id(1, "x") != opaque_id(2, "x")
+
+
+def test_heldout_fallback_for_tiny_single_speaker_sets():
+    import pandas as pd
+
+    from voicesieve.data.prepare import split_heldout
+
+    one = pd.DataFrame({"speaker_id": [1] * 20, "subset": ["clean"] * 20})
+    assert split_heldout(one, 0.25, 0).sum() == 5
+    many = pd.DataFrame({"speaker_id": np.repeat(np.arange(10), 4), "subset": ["clean"] * 40})
+    m = split_heldout(many, 0.2, 0)
+    assert not set(many.speaker_id[m]) & set(many.speaker_id[~m])  # speaker-disjoint
