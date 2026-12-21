@@ -137,7 +137,10 @@ def find_duplicates(df: pd.DataFrame, emb: np.ndarray, dcfg) -> tuple[pd.DataFra
     for r in pairs.itertuples():
         method_of.setdefault(r.i, set()).add(r.method)
         method_of.setdefault(r.j, set()).add(r.method)
-    for _, idx in out[out["dup_cluster"] >= 0].groupby("dup_cluster").indices.items():
+    # NB: group on the *full* frame so .indices are positions in `out` (not in a filtered view)
+    for cluster, idx in out.groupby("dup_cluster").indices.items():
+        if cluster < 0:
+            continue
         order = sorted(idx, key=lambda k: (-score[k], -dur[k], out["id"].iloc[k]))
         keeper = order[0]
         for k in order[1:]:

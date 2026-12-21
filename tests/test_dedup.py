@@ -58,3 +58,16 @@ def test_find_duplicates_all_three_methods():
     assert not drops["c0"] and drops["c1"]
     assert drops.sum() == 3  # exactly one drop per pair
     assert (out.loc[6:, "dup_cluster"] == -1).all()  # no false merges among the rest
+
+
+def test_drops_land_on_cluster_members_when_clusters_are_not_first():
+    """Regression: keeper/drop flags must be written to the right rows wherever clusters sit."""
+    df, emb = _frame()
+    perm = np.random.default_rng(1).permutation(len(df))  # scatter dup pairs across the frame
+    df, emb = df.iloc[perm].reset_index(drop=True), emb[perm]
+    out, _ = find_duplicates(df, emb, DedupConfig(emb_cos_low=0.5))
+    dropped = set(out.loc[out["is_dup_drop"], "id"])
+    assert len(dropped) == 3
+    assert all(out.loc[out["is_dup_drop"], "dup_cluster"] >= 0)
+    assert dropped <= {"c0", "c1", "c2", "c3", "c4", "c5"}
+    assert "c0" not in dropped  # highest DNSMOS member is the keeper

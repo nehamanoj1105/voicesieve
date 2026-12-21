@@ -36,7 +36,7 @@ def _style():
         "axes.edgecolor": GRID, "axes.labelcolor": TEXT2, "axes.titlecolor": TEXT,
         "axes.titlesize": 10, "axes.titleweight": "bold", "axes.titlelocation": "left",
         "xtick.color": TEXT2, "ytick.color": TEXT2, "text.color": TEXT,
-        "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.6,
+        "axes.grid": True, "axes.axisbelow": True, "grid.color": GRID, "grid.linewidth": 0.6,
         "axes.spines.top": False, "axes.spines.right": False, "legend.frameon": False,
     })  # fmt: skip
     return plt

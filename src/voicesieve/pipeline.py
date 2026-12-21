@@ -52,7 +52,15 @@ STAGES: list[StageSpec] = [
     StageSpec(
         "transcript", "voicesieve.stages.transcript", ("transcript",), ("segment",), gpu=True
     ),
-    StageSpec("dedup", "voicesieve.stages.dedup", ("dedup",), ("quality", "transcript"), "global"),
+    # version 2: fixed keeper assignment (positional indices from a filtered frame)
+    StageSpec(
+        "dedup",
+        "voicesieve.stages.dedup",
+        ("dedup",),
+        ("quality", "transcript"),
+        "global",
+        version=2,
+    ),
     StageSpec(
         "classify",
         "voicesieve.stages.classify",
