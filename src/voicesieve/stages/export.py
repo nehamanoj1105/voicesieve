@@ -47,7 +47,7 @@ def build_card(df: pd.DataFrame, cfg: Config) -> dict:
         "name": "voicesieve curated LibriSpeech-dev (dirty) set",
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "voicesieve_version": __version__,
-        "config_fingerprint": cfg.fingerprint(*cfg.model_fields)[:16],
+        "config_fingerprint": cfg.hash_sections(*cfg.model_fields)[:16],
         "decision_rule": f"{cfg.classify.decision} ({cfg.classify.model}, t={cfg.classify.threshold})",
         "input": {
             "clips": len(df),

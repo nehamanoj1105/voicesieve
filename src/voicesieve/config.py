@@ -99,6 +99,11 @@ class TranscriptConfig(_Section):
     fp16: bool = True
 
 
+class FingerprintConfig(_Section):
+    bins: int = 128
+    frame_ms: float = 20.0
+
+
 class DedupConfig(_Section):
     emb_knn: int = 10
     emb_cos_high: float = 0.985  # embedding-only near-dup threshold
@@ -107,6 +112,10 @@ class DedupConfig(_Section):
     num_perm: int = 128
     shingle: int = 5
     max_dur_ratio: float = 1.4
+    # energy-envelope fingerprint (pitch/tempo/codec invariant) + weak ASR-text agreement guard
+    env_corr: float = 0.9
+    env_max_dur_ratio: float = 1.3
+    env_min_text_jaccard: float = 0.1
 
 
 class HeuristicConfig(_Section):
@@ -140,8 +149,20 @@ class FinetuneConfig(_Section):
     max_audio_s: float = 30.0
 
 
+class ProbeConfig(_Section):
+    enabled: bool = True
+    model: str = "openai/whisper-base"  # frozen encoder
+    hidden: int = 256
+    steps: int = 1500
+    batch_size: int = 32
+    lr: float = 2e-3
+    seeds: list[int] = [0, 1, 2]
+    max_audio_s: float = 30.0
+
+
 class EvalConfig(_Section):
     finetune: FinetuneConfig = Field(default_factory=FinetuneConfig)
+    probe: ProbeConfig = Field(default_factory=ProbeConfig)
 
 
 class Config(_Section):
@@ -154,6 +175,7 @@ class Config(_Section):
     segment: SegmentConfig = Field(default_factory=SegmentConfig)
     quality: QualityConfig = Field(default_factory=QualityConfig)
     transcript: TranscriptConfig = Field(default_factory=TranscriptConfig)
+    fingerprint: FingerprintConfig = Field(default_factory=FingerprintConfig)
     dedup: DedupConfig = Field(default_factory=DedupConfig)
     heuristic: HeuristicConfig = Field(default_factory=HeuristicConfig)
     classify: ClassifyConfig = Field(default_factory=ClassifyConfig)
@@ -162,9 +184,9 @@ class Config(_Section):
     @property
     def dataset_dir(self) -> Path:
         """Prepared (dirty) dataset location; shared across runs with the same data config."""
-        return self.paths.data_dir / "prepared" / self.fingerprint("data", "corrupt", "seed")[:12]
+        return self.paths.data_dir / "prepared" / self.hash_sections("data", "corrupt", "seed")[:12]
 
-    def fingerprint(self, *sections: str) -> str:
+    def hash_sections(self, *sections: str) -> str:
         payload = {s: _jsonable(getattr(self, s)) for s in sections}
         blob = json.dumps(payload, sort_keys=True, default=str).encode()
         return hashlib.sha256(blob).hexdigest()

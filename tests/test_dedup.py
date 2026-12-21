@@ -71,3 +71,40 @@ def test_drops_land_on_cluster_members_when_clusters_are_not_first():
     assert all(out.loc[out["is_dup_drop"], "dup_cluster"] >= 0)
     assert dropped <= {"c0", "c1", "c2", "c3", "c4", "c5"}
     assert "c0" not in dropped  # highest DNSMOS member is the keeper
+
+
+def test_envelope_fingerprint_is_pitch_tempo_gain_invariant():
+    from voicesieve.data.corrupt import change_speed, pitch_shift
+    from voicesieve.stages.fingerprint import envelope
+
+    from .conftest import SR, speechlike
+
+    x = speechlike(4, seed=0)
+    e = envelope(x)
+    assert abs(float(e @ e) - 1.0) < 1e-4
+    assert float(e @ envelope(0.3 * x)) > 0.999  # gain
+    assert float(e @ envelope(pitch_shift(x, SR, 2.0))) > 0.9  # pitch
+    assert float(e @ envelope(change_speed(x, 1.2))) > 0.9  # tempo
+    # a different utterance (different syllable timing) is far less similar
+    t = np.arange(4 * SR) / SR
+    other = (np.sin(2 * np.pi * 150 * t) * (1 + np.sin(2 * np.pi * 2.3 * t + 1)) ** 3).astype(
+        np.float32
+    )
+    assert float(e @ envelope(other)) < 0.6
+    assert not envelope(x[:1000]).any()  # too short -> zeros, never matches
+
+
+def test_envelope_method_links_pitch_copies_with_text_guard():
+    df, emb = _frame()
+    env = np.random.default_rng(3).standard_normal((len(df), 32)).astype(np.float32)
+    env /= np.linalg.norm(env, axis=1, keepdims=True)
+    # rows 6/7: pitch-shift-like pair (embeddings unrelated) with identical envelope + overlapping text
+    env[7] = env[6]
+    df.loc[7, "hyp_norm"] = df.loc[6, "hyp_norm"]
+    # rows 8/9: identical envelope but unrelated text -> rejected by the text guard
+    env[9] = env[8]
+    out, pairs = find_duplicates(df, emb, DedupConfig(emb_cos_low=0.5), env=env)
+    cl = out.set_index("id")["dup_cluster"]
+    assert cl["c6"] == cl["c7"] >= 0
+    assert cl["c8"] == -1 and cl["c9"] == -1
+    assert "envelope" in set(pairs["method"])

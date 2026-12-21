@@ -52,14 +52,15 @@ STAGES: list[StageSpec] = [
     StageSpec(
         "transcript", "voicesieve.stages.transcript", ("transcript",), ("segment",), gpu=True
     ),
-    # version 2: fixed keeper assignment (positional indices from a filtered frame)
+    StageSpec("fingerprint", "voicesieve.stages.fingerprint", ("fingerprint",), ("segment",)),
+    # v2: fixed keeper assignment; v3: energy-envelope near-dup method
     StageSpec(
         "dedup",
         "voicesieve.stages.dedup",
         ("dedup",),
-        ("quality", "transcript"),
+        ("quality", "transcript", "fingerprint"),
         "global",
-        version=2,
+        version=3,
     ),
     StageSpec(
         "classify",
@@ -96,11 +97,11 @@ class Paths:
 
 def fingerprint(cfg: Config, name: str, _memo: dict | None = None) -> str:
     if name == "dataset":
-        return cfg.fingerprint("data", "corrupt", "seed")
+        return cfg.hash_sections("data", "corrupt", "seed")
     spec = STAGE_BY_NAME[name]
     h = hashlib.sha256()
     h.update(f"{spec.name}:v{spec.version}".encode())
-    h.update(cfg.fingerprint(*spec.sections).encode() if spec.sections else b"")
+    h.update(cfg.hash_sections(*spec.sections).encode() if spec.sections else b"")
     for up in spec.upstream:
         h.update(fingerprint(cfg, up).encode())
     return h.hexdigest()

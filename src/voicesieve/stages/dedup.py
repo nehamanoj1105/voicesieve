@@ -3,7 +3,11 @@
 1. **Exact**: identical int16 PCM hash (catches re-wrapped containers, not just identical files).
 2. **Near-duplicate, audio**: Whisper-encoder clip embeddings, mean-centred + L2-normalised,
    exact kNN with FAISS inner product; pairs above ``emb_cos_high``.
-3. **Near-duplicate, text**: MinHash-LSH over character 5-grams of the *ASR hypothesis* (not the
+3. **Near-duplicate, envelope**: energy-contour fingerprints (stage 4b) are invariant to pitch
+   shift, gain, codec and tempo; kNN pairs above ``env_corr`` are accepted when duration ratio
+   is plausible and the ASR hypotheses share at least some content (``env_min_text_jaccard``).
+   This catches pitch-shifted copies that Whisper embeddings miss.
+4. **Near-duplicate, text**: MinHash-LSH over character 5-grams of the *ASR hypothesis* (not the
    provided label, which may itself be wrong/copied); candidate pairs verified with exact
    Jaccard, embedding agreement (``emb_cos_low``) and a duration-ratio bound.
 
@@ -23,7 +27,7 @@ import pandas as pd
 
 from voicesieve.config import Config
 from voicesieve.features import embedding_matrix, load_features
-from voicesieve.shards import atomic_write_parquet
+from voicesieve.shards import atomic_write_parquet, read_all
 
 log = logging.getLogger(__name__)
 
@@ -86,7 +90,9 @@ def text_candidates(texts: list[str], dcfg, min_chars: int = 20) -> set[tuple[in
     return pairs
 
 
-def find_duplicates(df: pd.DataFrame, emb: np.ndarray, dcfg) -> tuple[pd.DataFrame, pd.DataFrame]:
+def find_duplicates(
+    df: pd.DataFrame, emb: np.ndarray, dcfg, env: np.ndarray | None = None
+) -> tuple[pd.DataFrame, pd.DataFrame]:
     n = len(df)
     uf = UnionFind(n)
     pair_rows = []
@@ -111,15 +117,35 @@ def find_duplicates(df: pd.DataFrame, emb: np.ndarray, dcfg) -> tuple[pd.DataFra
                 uf.union(i, int(j))
                 pair_rows.append((min(i, j), max(i, j), "embedding", float(s), np.nan))
 
-    # 3) ASR-text MinHash-LSH, verified
     texts = df["hyp_norm"].fillna("").tolist()
     dur = df["duration_s"].to_numpy()
     sh = [shingles(t, dcfg.shingle) for t in texts]
+
+    def dur_ratio(i, j):
+        return max(dur[i], dur[j]) / max(min(dur[i], dur[j]), 1e-3)
+
+    # 3) energy-envelope fingerprint kNN, guarded by duration ratio + weak text agreement
+    if env is not None:
+        esims, enbrs = knn(np.ascontiguousarray(env, dtype=np.float32), dcfg.emb_knn)
+        for i in range(n):
+            for s, j in zip(esims[i], enbrs[i], strict=True):
+                j = int(j)
+                if j <= i or s < dcfg.env_corr or dur_ratio(i, j) > dcfg.env_max_dur_ratio:
+                    continue
+                jac = jaccard(sh[i], sh[j])
+                if jac >= dcfg.env_min_text_jaccard:
+                    uf.union(i, j)
+                    pair_rows.append((i, j, "envelope", float(s), jac))
+
+    # 4) ASR-text MinHash-LSH, verified
     for i, j in sorted(text_candidates(texts, dcfg)):
         jac = jaccard(sh[i], sh[j])
         cos = float(e[i] @ e[j])
-        ratio = max(dur[i], dur[j]) / max(min(dur[i], dur[j]), 1e-3)
-        if jac >= dcfg.text_jaccard and cos >= dcfg.emb_cos_low and ratio <= dcfg.max_dur_ratio:
+        if (
+            jac >= dcfg.text_jaccard
+            and cos >= dcfg.emb_cos_low
+            and dur_ratio(i, j) <= dcfg.max_dur_ratio
+        ):
             uf.union(i, j)
             pair_rows.append((i, j, "text", cos, jac))
 
@@ -155,7 +181,9 @@ def find_duplicates(df: pd.DataFrame, emb: np.ndarray, dcfg) -> tuple[pd.DataFra
 def run(cfg: Config, paths) -> dict:
     df = load_features(paths, with_emb=True)
     emb = embedding_matrix(df)
-    out, pairs = find_duplicates(df, emb, cfg.dedup)
+    fp = read_all(paths.stage("fingerprint"))
+    env = np.stack(df[["id"]].merge(fp, on="id", how="left")["envelope"].map(np.asarray).to_list())
+    out, pairs = find_duplicates(df, emb, cfg.dedup, env=env)
     d = paths.stage("dedup")
     atomic_write_parquet(out, d / "result.parquet")
     atomic_write_parquet(pairs.drop(columns=["i", "j"]), d / "pairs.parquet")
